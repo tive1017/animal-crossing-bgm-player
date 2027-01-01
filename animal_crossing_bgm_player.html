@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17251d">
+<title>Animal Crossing BGM Player</title>
+<style>
+:root{color-scheme:dark;--bg:#17251d;--panel:#23372b;--panel2:#2c4334;--text:#f3f5ed;--muted:#b9c8ba;--accent:#a9d7a4;--line:#49624d}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#1b2c21,#101a15);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif;min-height:100vh}
+main{width:min(760px,100%);margin:auto;padding:24px 18px calc(32px + env(safe-area-inset-bottom))}
+header{text-align:center;padding:18px 0 24px}h1{font-size:clamp(22px,5vw,32px);margin:0 0 8px}header p,.muted{color:var(--muted);font-size:14px}
+.clock{font-size:clamp(56px,14vw,96px);font-weight:700;letter-spacing:-.05em;text-align:center;font-variant-numeric:tabular-nums;margin:6px 0 0}
+.sub{text-align:center;color:var(--muted);margin:0 0 22px}
+.panel{background:rgba(35,55,43,.94);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0}
+label{display:block;font-size:14px;color:var(--muted);margin:0 0 8px}
+input{width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:12px;background:#132119;color:var(--text);font-size:16px}
+button{border:0;border-radius:14px;padding:14px 18px;font-size:16px;font-weight:650;background:var(--accent);color:#17251d;cursor:pointer}
+button.secondary{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row button{flex:1}
+#status{font-size:14px;color:var(--muted);line-height:1.6;margin-top:12px;white-space:pre-wrap}
+.track{text-align:center;padding:12px 4px 6px}.track strong{font-size:22px}.track p{margin:7px 0;color:var(--muted)}
+#playerWrap{width:100%;aspect-ratio:16/9;background:#080d09;border-radius:14px;overflow:hidden;margin-top:12px}
+#player{width:100%;height:100%}
+.note{font-size:13px;color:var(--muted);line-height:1.65}
+.hidden{display:none}
+hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:12px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Animal Crossing BGM Player</h1>
+<p>現在時刻に合わせて、該当する時間帯のBGMを再生</p>
+</header>
+<div class="clock" id="clock">--:--:--</div>
+<div class="sub" id="hourLabel">時刻を確認しています</div>
+
+<section class="panel">
+<label for="apiKey">YouTube Data APIキー</label>
+<input id="apiKey" type="password" autocomplete="off" placeholder="Google Cloudで取得したAPIキー">
+<p class="note">キーはこの端末のブラウザ内にのみ保存します。GoogleのYouTube Data APIへ再生リスト情報を問い合わせるために使います。</p>
+<label for="playlistId">再生リストID</label>
+<input id="playlistId" value="PLowL_PRXWLnCbbTaLqWRUHd-9BZd5Dxfi" spellcheck="false">
+<div class="row" style="margin-top:12px"><button id="loadBtn">再生リストを読み込む</button></div>
+<div id="status" role="status">まずAPIキーを設定して「再生リストを読み込む」を押してください。</div>
+</section>
+
+<section class="panel">
+<div class="track">
+<strong id="trackTitle">動画未読み込み</strong>
+<p id="trackMeta">読み込み後、現在時刻に対応する動画を表示します。</p>
+</div>
+<div class="row">
+<button id="playBtn" disabled>▶ 再生</button>
+<button id="stopBtn" class="secondary" disabled>■ 停止</button>
+<button id="refreshBtn" class="secondary" disabled>↻ 時刻に合わせ直す</button>
+</div>
+<div id="playerWrap"><div id="player"></div></div>
+<p class="note">初回の再生はボタンを押してください。毎時00分に次の時間帯の動画へ切り替えます。画面を閉じたり端末がスリープすると、切り替えが止まる場合があります。</p>
+</section>
+
+<section class="panel">
+<strong>動画の時間対応</strong>
+<div id="mapping" class="note" style="margin-top:10px">まだ読み込まれていません。</div>
+</section>
+<footer>個人利用向け試作版 · YouTubeの仕様・広告・通信状況により再生が中断する場合があります。</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let videosByHour = new Map();
+let player = null;
+let playerReady = false;
+let currentHour = null;
+let isPlaying = false;
+let refreshTimer = null;
+
+function updateClock(){
+  const d = new Date();
+  $('clock').textContent = d.toLocaleTimeString('ja-JP',{hour12:false});
+  const h = d.getHours();
+  $('hourLabel').textContent = `${h < 12 ? '午前' : '午後'}${h%12 || 12}時のBGM`;
+}
+updateClock(); setInterval(updateClock,1000);
+
+function parseHour(title){
+  const s = title.replace(/\s/g,'');
+  let m = s.match(/午前(0|[1-9]|1[0-2])時/);
+  if(m){const n=Number(m[1]);return n===12?0:n;}
+  m = s.match(/午後(0|[1-9]|1[0-2])時/);
+  if(m){const n=Number(m[1]);return n===12?12:n+12;}
+  if(/正午/.test(s)) return 12;
+  if(/午前0時/.test(s)) return 0;
+  return null;
+}
+async function getPlaylistItems(key,listId){
+  let token='', all=[];
+  do{
+    const url=new URL('https://www.googleapis.com/youtube/v3/playlistItems');
+    url.search=new URLSearchParams({part:'snippet,contentDetails',maxResults:'50',playlistId:listId,key,...(token?{pageToken:token}:{})});
+    const r=await fetch(url); const j=await r.json();
+    if(!r.ok) throw new Error(j.error?.message || `YouTube API error: ${r.status}`);
+    all.push(...(j.items||[])); token=j.nextPageToken||'';
+  }while(token);
+  return all;
+}
+function showMapping(){
+  const names=[];
+  for(let h=0;h<24;h++){
+    const v=videosByHour.get(h);
+    const label=h<12?`午前${h||12}時`:`午後${h===12?12:h-12}時`;
+    names.push(`${label}：${v?v.title:'未検出'}`);
+  }
+  $('mapping').innerHTML=names.map(x=>`<div>${escapeHtml(x)}</div>`).join('');
+}
+function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function getCurrentTarget(){
+  const d=new Date(), h=d.getHours(), offset=d.getMinutes()*60+d.getSeconds();
+  return {hour:h,offset};
+}
+function cueCurrent(){
+  if(!playerReady) return;
+  const {hour,offset}=getCurrentTarget();
+  const video=videosByHour.get(hour);
+  if(!video){$('status').textContent=`現在の時間（${hour}時）に対応する動画が見つかりません。タイトル表記を確認してください。`;return;}
+  currentHour=hour;
+  $('trackTitle').textContent=video.title;
+  $('trackMeta').textContent=`${hour.toString().padStart(2,'0')}:00から再生 · 動画内 ${Math.floor(offset/60)}分${offset%60}秒`;
+  player.cueVideoById({videoId:video.id,startSeconds:offset});
+}
+$('loadBtn').addEventListener('click',async()=>{
+  const key=$('apiKey').value.trim(), listId=$('playlistId').value.trim();
+  if(!key){$('status').textContent='APIキーを入力してください。';return;}
+  if(!listId){$('status').textContent='再生リストIDを入力してください。';return;}
+  $('loadBtn').disabled=true;$('status').textContent='再生リストを取得しています…';
+  try{
+    const items=await getPlaylistItems(key,listId);
+    videosByHour.clear();
+    const unmatched=[];
+    for(const item of items){
+      const title=item.snippet?.title||'';
+      const hour=parseHour(title);
+      const id=item.contentDetails?.videoId||item.snippet?.resourceId?.videoId;
+      if(hour!==null && id && !videosByHour.has(hour)) videosByHour.set(hour,{id,title});
+      else if(hour===null) unmatched.push(title);
+    }
+    showMapping();
+    const missing=Array.from({length:24},(_,h)=>h).filter(h=>!videosByHour.has(h));
+    $('status').textContent=`取得した動画：${items.length}本\n時間を判別できた動画：${videosByHour.size}本\n未検出の時間：${missing.length?missing.map(h=>h+'時').join('、'):'なし'}${unmatched.length?'\n時間を判別できなかったタイトル：'+unmatched.join(' / '):''}`;
+    $('playBtn').disabled=videosByHour.size===0;
+    $('stopBtn').disabled=false;$('refreshBtn').disabled=false;
+    localStorage.setItem('ac_api_key',key);
+    localStorage.setItem('ac_playlist_id',listId);
+    if(playerReady) cueCurrent();
+  }catch(e){$('status').textContent='読み込みに失敗しました：'+e.message+'\nAPIキー、APIの有効化、再生リストIDを確認してください。';}
+  finally{$('loadBtn').disabled=false;}
+});
+$('playBtn').addEventListener('click',()=>{
+  if(!playerReady || !videosByHour.size) return;
+  const {hour,offset}=getCurrentTarget(), v=videosByHour.get(hour);
+  if(!v){$('status').textContent=`${hour}時の動画が見つかりません。`;return;}
+  if(currentHour!==hour){currentHour=hour;player.loadVideoById({videoId:v.id,startSeconds:offset});}
+  else {player.seekTo(offset,true);player.playVideo();}
+  isPlaying=true;
+  $('trackTitle').textContent=v.title;
+  $('trackMeta').textContent=`${hour.toString().padStart(2,'0')}:00から · 動画内 ${Math.floor(offset/60)}分${offset%60}秒`;
+});
+$('stopBtn').addEventListener('click',()=>{if(playerReady){player.pauseVideo();isPlaying=false;}});
+$('refreshBtn').addEventListener('click',()=>{if(!playerReady)return;const {hour,offset}=getCurrentTarget(),v=videosByHour.get(hour);if(!v)return;currentHour=hour;player.loadVideoById({videoId:v.id,startSeconds:offset});});
+function checkHour(){
+  const {hour}=getCurrentTarget();
+  if(hour!==currentHour && isPlaying){
+    const v=videosByHour.get(hour);
+    if(v){currentHour=hour;player.loadVideoById({videoId:v.id,startSeconds:0});$('trackTitle').textContent=v.title;$('trackMeta').textContent=`${hour.toString().padStart(2,'0')}:00から再生`;}
+  }
+}
+setInterval(checkHour,1000);
+window.onYouTubeIframeAPIReady=()=>{
+  player=new YT.Player('player',{width:'100%',height:'100%',videoId:'',playerVars:{playsinline:1,rel:0,iv_load_policy:3},events:{
+    onReady:()=>{playerReady=true;$('status').textContent+='\\nプレイヤー準備完了。';},
+    onStateChange:e=>{if(e.data===YT.PlayerState.PLAYING)isPlaying=true;if(e.data===YT.PlayerState.PAUSED||e.data===YT.PlayerState.ENDED)isPlaying=false;}
+  }});
+};
+const savedKey=localStorage.getItem('ac_api_key'); if(savedKey)$('apiKey').value=savedKey;
+const savedList=localStorage.getItem('ac_playlist_id'); if(savedList)$('playlistId').value=savedList;
+const tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';document.head.appendChild(tag);
+</script>
+</body>
+</html>
