@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f4f0e6">
+<title>どうぶつの森 時間別BGMプレイヤー</title>
+<style>
+:root{color-scheme:light;--ink:#3e463c;--green:#71866b;--paper:#f4f0e6;--card:#fffdf7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;min-height:100vh}
+main{width:min(560px,100%);margin:auto;padding:28px 20px 40px}
+header{text-align:center;margin:8px 0 24px}
+h1{font-size:1.35rem;letter-spacing:.04em;margin:0 0 8px}
+.sub{font-size:.88rem;opacity:.75}
+.card{background:var(--card);border:1px solid #e5e0d3;border-radius:22px;padding:22px;box-shadow:0 8px 24px #514b3510}
+.clock{text-align:center;font-size:3rem;font-weight:650;letter-spacing:.04em;font-variant-numeric:tabular-nums;margin:2px 0}
+.date{text-align:center;font-size:.88rem;opacity:.7;margin-bottom:20px}
+.now{text-align:center;font-size:.95rem;margin-bottom:20px}
+.controls{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+button{border:0;border-radius:999px;padding:13px 22px;font-size:1rem;font-weight:600;background:var(--green);color:white;min-width:116px}
+button.secondary{background:#e9e6dc;color:var(--ink)}
+button:active{transform:scale(.98)}
+#player{width:100%;aspect-ratio:16/9;background:#e9e6dc;border-radius:14px;overflow:hidden;margin-top:20px}
+#player iframe{width:100%;height:100%}
+.status{text-align:center;min-height:2.8em;font-size:.9rem;line-height:1.5;margin-top:14px}
+.note{font-size:.78rem;line-height:1.65;opacity:.72;margin:18px 2px 0}
+footer{text-align:center;font-size:.75rem;opacity:.55;margin-top:22px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>どうぶつの森 時間別BGM</h1>
+<div class="sub">いまの時刻に合わせて、島の音楽を再生</div>
+</header>
+<section class="card">
+<div class="clock" id="clock">--:--:--</div>
+<div class="date" id="date">----</div>
+<div class="now" id="nowText">再生ボタンを押すと、現在の時間のBGMが始まります。</div>
+<div class="controls">
+<button id="playBtn" type="button">▶ 再生</button>
+<button id="pauseBtn" class="secondary" type="button">一時停止</button>
+<button id="syncBtn" class="secondary" type="button">時刻に合わせる</button>
+</div>
+<div id="player"></div>
+<div class="status" id="status" aria-live="polite">待機中</div>
+<p class="note">プレイリストの先頭は午前5時です。再生中は毎時0分に次の時間の動画へ自動で切り替わります。時刻はこの端末のローカル時刻を使用します。</p>
+</section>
+<footer>個人用BGMプレイヤー</footer>
+</main>
+<script>
+const PLAYLIST_ID = "PLowL_PRXWLnCbbTaLqWRUHd-9BZd5Dxfi";
+const FIRST_HOUR = 5; // プレイリスト1本目は午前5時
+let player = null;
+let playerReady = false;
+let started = false;
+let lastHourKey = null;
+
+const $ = id => document.getElementById(id);
+function hourIndex(hour){ return (hour - FIRST_HOUR + 24) % 24; }
+function hourLabel(hour){
+  if(hour===0) return "午前0時";
+  if(hour<12) return `午前${hour}時`;
+  if(hour===12) return "午後12時";
+  return `午後${hour-12}時`;
+}
+function currentPosition(){
+  const d = new Date();
+  return {hour:d.getHours(), minute:d.getMinutes(), second:d.getSeconds()};
+}
+function updateClock(){
+  const d = new Date();
+  $("clock").textContent = d.toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
+  $("date").textContent = d.toLocaleDateString("ja-JP",{year:"numeric",month:"long",day:"numeric",weekday:"long"});
+  if(started){
+    const p=currentPosition();
+    const key=`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${p.hour}`;
+    if(key!==lastHourKey){
+      lastHourKey=key;
+      loadCurrentHour(true);
+    }
+  }
+}
+function loadCurrentHour(automatic){
+  if(!playerReady) return;
+  const p=currentPosition();
+  const index=hourIndex(p.hour);
+  const seconds=p.minute*60+p.second;
+  const opts={listType:"playlist",list:PLAYLIST_ID,index:index,startSeconds:seconds};
+  player.loadPlaylist(opts);
+  player.playVideo();
+  started=true;
+  lastHourKey=`${new Date().getFullYear()}-${new Date().getMonth()}-${new Date().getDate()}-${p.hour}`;
+  $("nowText").textContent=`${hourLabel(p.hour)}のBGM（${p.minute}分${String(p.second).padStart(2,"0")}秒から）`;
+  $("status").textContent=automatic ? "時刻が変わったため、次のBGMに切り替えました。" : "現在時刻に合わせて再生しています。";
+}
+function onYouTubeIframeAPIReady(){
+  player=new YT.Player("player",{
+    width:"100%",height:"100%",
+    playerVars:{playsinline:1,rel:0},
+    events:{
+      onReady:()=>{playerReady=true;$("status").textContent="準備完了。再生ボタンを押してください。";},
+      onError:(e)=>{$("status").textContent=`YouTubeプレイヤーエラー（${e.data}）。動画の埋め込み設定などを確認してください。`;}
+    }
+  });
+}
+window.onYouTubeIframeAPIReady=onYouTubeIframeAPIReady;
+$("playBtn").addEventListener("click",()=>{
+  if(!playerReady){$("status").textContent="プレイヤーを読み込み中です。数秒待ってからもう一度押してください。";return;}
+  loadCurrentHour(false);
+});
+$("pauseBtn").addEventListener("click",()=>{
+  if(playerReady){player.pauseVideo();$("status").textContent="一時停止中";}
+});
+$("syncBtn").addEventListener("click",()=>{
+  if(!playerReady){$("status").textContent="プレイヤーを読み込み中です。";return;}
+  loadCurrentHour(false);
+});
+updateClock();
+setInterval(updateClock,250);
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
